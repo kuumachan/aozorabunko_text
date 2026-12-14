@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Study Watch</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#2a313c; --fg:#e6edf3; --mute:#8b949e; --ok:#3fb950; --bad:#f85149; --warn:#d29922; --acc:#58a6ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif; }
+  body { padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom)); max-width:560px; margin:0 auto; }
+  h1 { font-size:20px; margin:4px 0 2px; }
+  .sub { color:var(--mute); font-size:13px; margin:0 0 14px; line-height:1.6; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:7px 0; font-size:15px; }
+  label small { color:var(--mute); display:block; font-size:12px; }
+  input,select { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px; font-size:16px; width:96px; text-align:right; }
+  select { width:130px; text-align:left; }
+  button { font:inherit; font-size:17px; border:0; border-radius:12px; padding:14px; width:100%; background:var(--acc); color:#04111f; font-weight:700; margin-top:8px; }
+  button.sec { background:var(--panel); color:var(--fg); border:1px solid var(--line); font-weight:500; }
+  button.stop { background:var(--bad); color:#fff; }
+  button:disabled { opacity:.5; }
+  .hide { display:none !important; }
+  #stage { position:relative; width:100%; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; }
+  #stage video, #stage canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #msg { color:var(--mute); font-size:13px; min-height:18px; margin:6px 0; }
+  /* running */
+  #run { text-align:center; }
+  #clock { font-size:64px; font-weight:700; letter-spacing:1px; font-variant-numeric:tabular-nums; margin:8px 0 0; }
+  #status { font-size:22px; font-weight:700; margin:6px 0 2px; }
+  #status.ok { color:var(--ok); } #status.bad { color:var(--bad); } #status.warn { color:var(--warn); }
+  .row { display:flex; gap:8px; margin:10px 0; }
+  .stat { flex:1; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 6px; }
+  .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--mute); font-size:12px; }
+  #banner { border-radius:12px; padding:14px; font-weight:700; font-size:18px; margin:10px 0; }
+  #banner.away,#banner.phone { background:var(--bad); color:#fff; }
+  #banner.long { background:var(--ok); color:#04170a; }
+  #banner.sys { background:var(--warn); color:#1c1400; }
+  body.flash { animation:fl .7s steps(2) infinite; }
+  @keyframes fl { 0%{background:var(--bg)} 100%{background:#5a1414} }
+  #log { text-align:left; font-size:13px; color:var(--mute); line-height:1.7; max-height:130px; overflow:auto; }
+  canvas#tl { width:100%; height:44px; border-radius:8px; background:var(--bg); display:block; }
+  .big { font-size:34px; font-weight:800; }
+  ul { padding-left:18px; margin:6px 0; color:var(--mute); font-size:14px; line-height:1.8; }
+  .note { color:var(--mute); font-size:12px; line-height:1.7; }
+</style>
+</head>
+<body>
+
+<!-- 設定画面 -->
+<div id="setup">
+  <h1>Study Watch</h1>
+  <p class="sub">机に向かっているかをカメラで見守ります。判定はこの端末の中だけで行い、画像は保存も送信もしません。</p>
+
+  <div class="card">
+    <div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="ov"></canvas></div>
+    <div id="msg">カメラの映りを確認してから開始してください。</div>
+    <button class="sec" id="btnCam">カメラを確認する</button>
+  </div>
+
+  <div class="card">
+    <label>カメラ<select id="facing"><option value="user">前面</option><option value="environment">背面</option></select></label>
+    <label><span>判定の間隔(秒)<small>短いほど反応が早く、電池を使います</small></span><input id="iv" type="number" value="10" min="3" step="1" inputmode="decimal"></label>
+    <label><span>離席の警告(分)<small>席を外してから警告までの時間</small></span><input id="awayMin" type="number" value="10" min="0.2" step="any" inputmode="decimal"></label>
+    <label><span>長時間着席の通知(分)</span><input id="longMin" type="number" value="60" min="0.5" step="any" inputmode="decimal"></label>
+    <label><span>離席とみなすまでの猶予(秒)<small>一瞬の見失いを無視します</small></span><input id="grace" type="number" value="90" min="10" step="1" inputmode="decimal"></label>
+  </div>
+
+  <button id="btnStart">勉強開始</button>
+
+  <div class="card" style="margin-top:14px">
+    <b style="font-size:14px">使う前に</b>
+    <ul>
+      <li>スマホを立てかけ、机と自分が映る位置に置く</li>
+      <li>充電しながら、画面を点けたままにする(設定の自動ロックを「なし」に)</li>
+      <li>Safariを前面に出したままにする。別アプリに切り替えると監視は止まる</li>
+      <li>消音スイッチを切り、音量を上げておく(iPhoneは振動を使えません)</li>
+    </ul>
+  </div>
+  <div class="card hide" id="histCard">
+    <b style="font-size:14px">直近の記録</b>
+    <div id="hist" class="note"></div>
+  </div>
+</div>
+
+<!-- 監視中 -->
+<div id="run" class="hide">
+  <div id="clock">00:00:00</div>
+  <div id="status" class="ok">着席中</div>
+  <div id="banner" class="hide"></div>
+  <div class="row">
+    <div class="stat"><b id="stSeat">0分</b><span>着席の連続</span></div>
+    <div class="stat"><b id="stAway">0回</b><span>離席</span></div>
+    <div class="stat"><b id="stPhone">0回</b><span>スマホ検知</span></div>
+  </div>
+  <div class="card"><div id="log">記録を開始しました。</div></div>
+  <div id="stage2" class="hide"></div>
+  <button class="sec" id="btnPrev">映像を表示する</button>
+  <button class="stop" id="btnStop">終了する</button>
+  <p class="note" id="sysnote"></p>
+</div>
+
+<!-- 結果 -->
+<div id="result" class="hide">
+  <h1>今日の記録</h1>
+  <div class="card">
+    <div class="note">着席率</div>
+    <div class="big" id="rRate">-</div>
+    <div class="row">
+      <div class="stat"><b id="rTotal">-</b><span>記録した時間</span></div>
+      <div class="stat"><b id="rSeated">-</b><span>着席</span></div>
+    </div>
+    <div class="row">
+      <div class="stat"><b id="rLong">-</b><span>最長の連続着席</span></div>
+      <div class="stat"><b id="rEp">-</b><span>3分以上の離席</span></div>
+      <div class="stat"><b id="rPh">-</b><span>スマホ検知</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="note" style="margin-bottom:6px">タイムライン(緑=着席 / 赤=離席 / 灰=監視が途切れた区間 / 橙=スマホ)</div>
+    <canvas id="tl" width="600" height="44"></canvas>
+  </div>
+  <button id="btnAgain">もう一度設定へ</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const vid = $('vid'), ov = $('ov');
+
+  // 通知を別の手段に差し替えたい場合は、ページ読み込み前に
+  // window.StudyWatchHook = (kind, message) => { ... } を定義する。
+  // kind: 'away' | 'phone' | 'long' | 'sys'
+
+  // ---------- 状態 ----------
+  const S = {
+    running: false, previewing: false, stream: null, model: null, busy: false, timer: null,
+    cfg: null, startAt: 0, lastSeen: 0, seatedSince: null,
+    samples: [], events: [], phoneStreak: 0,
+    lastAwayAlert: 0, lastPhoneAlert: 0, nextLongAt: 0, hiddenAt: 0,
+    awayCounted: false, awayEpisodes: 0, phoneCount: 0, stopArmed: 0, wl: null,
+  };
+
+  const readCfg = () => ({
+    interval: Math.max(3, +$('iv').value || 10) * 1000,
+    away: Math.max(0.2, +$('awayMin').value || 10) * 60000,
+    long: Math.max(0.5, +$('longMin').value || 60) * 60000,
+    grace: Math.max(10, +$('grace').value || 90) * 1000,
+    facing: $('facing').value,
+  });
+
+  // ---------- 表示ユーティリティ ----------
+  const pad = n => String(n).padStart(2, '0');
+  const clock = ms => { const s = Math.floor(ms / 1000); return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60); };
+  const dur = ms => {
+    const m = Math.round(ms / 60000);
+    if (m < 1) return Math.round(ms / 1000) + '秒';
+    return m >= 60 ? Math.floor(m / 60) + '時間' + pad(m % 60) + '分' : m + '分';
+  };
+  const setMsg = t => { $('msg').textContent = t; };
+  const logLine = t => {
+    const el = $('log'); const d = new Date();
+    el.insertAdjacentHTML('afterbegin', '<div>' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' ' + t + '</div>');
+  };
+
+  // ---------- 音と声 ----------
+  let ac = null;
+  function unlockAudio() {
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state !== 'running') ac.resume();
+      const o = ac.createOscillator(), g = ac.createGain();
+      g.gain.value = 0.0001; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.05);
+      speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+    } catch (e) { /* 音が使えなくても画面表示は動く */ }
+  }
+  function tone(freq, at, len, vol, type) {
+    if (!ac) return;
+    const o = ac.createOscillator(), g = ac.createGain(), t0 = ac.currentTime + at;
+    o.type = type || 'square'; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + len + 0.02);
+  }
+  function alarm() { if (!ac) return; ac.resume(); for (let i = 0; i < 6; i++) tone(i % 2 ? 660 : 988, i * 0.35, 0.3, 0.7); }
+  function chime() { if (!ac) return; ac.resume(); tone(660, 0, 0.5, 0.3, 'sine'); tone(880, 0.5, 0.8, 0.3, 'sine'); }
+  function say(t) {
+    try { const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+  }
+
+  // ---------- 通知 ----------
+  function banner(kind, text) {
+    const b = $('banner'); b.className = kind; b.textContent = text;
+  }
+  function clearBanner(kind) {
+    const b = $('banner');
+    if (!kind || b.classList.contains(kind)) { b.className = 'hide'; b.textContent = ''; }
+  }
+  function notify(kind, text, voice) {
+    S.events.push({ t: Date.now(), kind });
+    logLine(text);
+    banner(kind, text);
+    if (kind === 'away' || kind === 'phone') { alarm(); document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
+    if (kind === 'long') chime();
+    if (voice) setTimeout(() => say(voice), kind === 'long' ? 1500 : 2200);
+    if (typeof window.StudyWatchHook === 'function') { try { window.StudyWatchHook(kind, text); } catch (e) {} }
+  }
+
+  // ---------- カメラとモデル ----------
+  async function startCamera(facing) {
+    stopCamera();
+    S.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false,
+    });
+    vid.srcObject = S.stream;
+    await vid.play().catch(() => {});
+    ov.width = vid.videoWidth || 640; ov.height = vid.videoHeight || 480;
+  }
+  function stopCamera() {
+    if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+    S.stream = null; vid.srcObject = null;
+  }
+  async function loadModel() {
+    if (S.model) return S.model;
+    setMsg('検出モデルを読み込み中です(初回は少し時間がかかります)…');
+    if (!window.cocoSsd) throw new Error('ライブラリを読み込めませんでした。通信を確認してください。');
+    S.model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+    return S.model;
+  }
+  function drawBoxes(preds) {
+    const c = ov.getContext('2d'); ov.width = vid.videoWidth || 640; ov.height = vid.videoHeight || 480;
+    c.clearRect(0, 0, ov.width, ov.height); c.lineWidth = 3; c.font = '16px sans-serif';
+    preds.forEach(p => {
+      const hot = p.class === 'person' || p.class === 'cell phone';
+      c.strokeStyle = p.class === 'cell phone' ? '#f0883e' : hot ? '#3fb950' : '#58a6ff';
+      c.strokeRect(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
+      c.fillStyle = c.strokeStyle; c.fillText(p.class + ' ' + Math.round(p.score * 100), p.bbox[0] + 4, p.bbox[1] + 18);
+    });
+  }
+  async function detect() {
+    const preds = await S.model.detect(vid, 20, 0.35);
+    return {
+      preds,
+      person: preds.some(p => p.class === 'person' && p.score >= 0.5),
+      phone: preds.some(p => p.class === 'cell phone' && p.score >= 0.4),
+    };
+  }
+
+  // ---------- 設定画面のプレビュー ----------
+  async function previewLoop() {
+    if (!S.previewing || S.running) return;
+    try {
+      const r = await detect(); drawBoxes(r.preds);
+      setMsg((r.person ? '人を検出しています' : '人が見つかりません') + (r.phone ? ' / スマホも映っています' : ''));
+    } catch (e) {}
+    S.timer = setTimeout(previewLoop, 1200);
+  }
+  $('btnCam').onclick = async () => {
+    try {
+      $('btnCam').disabled = true;
+      await startCamera($('facing').value); await loadModel();
+      S.previewing = true; $('btnCam').textContent = 'カメラを再起動'; previewLoop();
+    } catch (e) { setMsg('カメラを使えません: ' + (e.message || e) + '(カメラの許可を確認してください)'); }
+    $('btnCam').disabled = false;
+  };
+
+  // ---------- 監視本体 ----------
+  async function tick() {
+    if (!S.running) return;
+    if (document.visibilityState === 'visible' && !S.busy) {
+      S.busy = true;
+      try {
+        const now = Date.now(), r = await detect();
+        if (r.person) {
+          S.lastSeen = now; if (!S.seatedSince) S.seatedSince = now;
+          if (S.awayCounted) { S.awayCounted = false; }
+          if ($('banner').classList.contains('away')) { clearBanner('away'); document.body.classList.remove('flash'); logLine('着席を確認しました。'); }
+        }
+        const away = now - S.lastSeen, seated = away < S.cfg.grace;
+        if (!seated) S.seatedSince = null;
+        S.samples.push({ t: now, s: seated ? 1 : 0 });
+        if (!seated && away >= 3 * 60000 && !S.awayCounted) { S.awayCounted = true; S.awayEpisodes++; }
+
+        // 離席の警告
+        if (away >= S.cfg.away && now - S.lastAwayAlert >= 2 * 60000) {
+          S.lastAwayAlert = now;
+          notify('away', dur(away) + '以上、席を離れています。机に戻ってください。', dur(away) + '以上、席を離れています。机に戻ってください');
+        }
+        // スマホ
+        S.phoneStreak = r.phone ? S.phoneStreak + 1 : 0;
+        if (S.phoneStreak >= 2 && now - S.lastPhoneAlert >= 2 * 60000) {
+          S.lastPhoneAlert = now; S.phoneCount++;
+          S.events.push({ t: now, kind: 'phoneMark' });
+          notify('phone', 'スマホが映っています。いまは勉強の時間です。', 'スマホを置いてください');
+        }
+        // 長時間着席
+        if (S.seatedSince && now - S.seatedSince >= S.nextLongAt) {
+          S.nextLongAt += S.cfg.long;
+          notify('long', dur(now - S.seatedSince) + '、集中できています。区切りのよいところで休憩してください。', dur(now - S.seatedSince) + '続けて座っています。休憩してください');
+        }
+        if (S.previewing && !$('stage2').classList.contains('hide')) drawBoxes(r.preds);
+      } catch (e) { logLine('判定でエラー: ' + (e.message || e)); }
+      S.busy = false;
+    }
+    S.timer = setTimeout(tick, S.cfg.interval);
+  }
+
+  function renderClock() {
+    if (!S.running) return;
+    const now = Date.now(); $('clock').textContent = clock(now - S.startAt);
+    const away = now - S.lastSeen, st = $('status');
+    if (document.visibilityState !== 'visible') { st.className = 'warn'; st.textContent = '監視が止まっています'; }
+    else if (away < S.cfg.grace) { st.className = 'ok'; st.textContent = '着席中'; }
+    else { st.className = away >= S.cfg.away ? 'bad' : 'warn'; st.textContent = '離席中 ' + dur(away); }
+    $('stSeat').textContent = S.seatedSince ? dur(now - S.seatedSince) : '0分';
+    $('stAway').textContent = S.awayEpisodes + '回';
+    $('stPhone').textContent = S.phoneCount + '回';
+    setTimeout(renderClock, 1000);
+  }
+
+  async function lockScreen() {
+    try { if ('wakeLock' in navigator) { S.wl = await navigator.wakeLock.request('screen'); } } catch (e) {}
+    $('sysnote').textContent = S.wl ? '画面の消灯防止: 有効' : '画面の消灯防止: 使えません。設定の自動ロックを「なし」にしてください。';
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!S.running) return;
+    const now = Date.now();
+    if (document.visibilityState === 'hidden') { S.hiddenAt = now; return; }
+    // 復帰: 止まっていた間は離席に数えず、灰色の区間として記録する
+    const gap = now - S.hiddenAt;
+    if (S.hiddenAt && gap > S.cfg.interval * 2) {
+      S.samples.push({ t: S.hiddenAt, s: 2 });
+      S.lastSeen += gap; if (S.seatedSince) S.seatedSince += gap;
+      notify('sys', '監視が' + dur(gap) + '止まっていました。Safariを前面に出したままにしてください。', null);
+    }
+    S.hiddenAt = 0; lockScreen();
+  });
+
+  $('btnStart').onclick = async () => {
+    unlockAudio();
+    try {
+      S.cfg = readCfg(); S.previewing = false; clearTimeout(S.timer);
+      $('btnStart').disabled = true; setMsg('準備中です…');
+      await startCamera(S.cfg.facing); await loadModel();
+    } catch (e) { setMsg('開始できません: ' + (e.message || e)); $('btnStart').disabled = false; return; }
+    $('btnStart').disabled = false;
+    const now = Date.now();
+    Object.assign(S, { running: true, startAt: now, lastSeen: now, seatedSince: null, samples: [], events: [], phoneStreak: 0,
+      lastAwayAlert: 0, lastPhoneAlert: 0, nextLongAt: S.cfg.long, awayCounted: false, awayEpisodes: 0, phoneCount: 0 });
+    $('setup').classList.add('hide'); $('run').classList.remove('hide');
+    $('log').textContent = ''; logLine('記録を開始しました。'); clearBanner();
+    $('stage2').appendChild($('stage')); S.previewing = false;
+    lockScreen(); renderClock(); say('勉強を始めましょう');
+    S.timer = setTimeout(tick, 1500);
+  };
+
+  $('btnPrev').onclick = () => {
+    const el = $('stage2'), show = el.classList.contains('hide');
+    el.classList.toggle('hide', !show); S.previewing = show;
+    $('btnPrev').textContent = show ? '映像を隠す' : '映像を表示する';
+  };
+
+  $('btnStop').onclick = () => {
+    const now = Date.now();
+    if (now - S.stopArmed > 3000) { S.stopArmed = now; $('btnStop').textContent = 'もう一度押すと終了します'; setTimeout(() => { $('btnStop').textContent = '終了する'; }, 3000); return; }
+    finish();
+  };
+
+  // ---------- 集計 ----------
+  function summarize(end) {
+    const a = S.samples; let seated = 0, away = 0, unk = 0, streak = 0, longest = 0, awayRun = 0, counted = false, ep = 0;
+    for (let i = 0; i < a.length; i++) {
+      const d = (a[i + 1] ? a[i + 1].t : end) - a[i].t;
+      if (a[i].s === 1) { seated += d; streak += d; longest = Math.max(longest, streak); awayRun = 0; counted = false; }
+      else if (a[i].s === 0) { away += d; streak = 0; awayRun += d; if (!counted && awayRun >= 3 * 60000) { ep++; counted = true; } }
+      else unk += d;
+    }
+    const known = seated + away;
+    return { total: end - S.startAt, seated, away, unk, longest, ep, phone: S.phoneCount, rate: known ? seated / known : 0 };
+  }
+  function drawTimeline(end) {
+    const c = $('tl'), g = c.getContext('2d'), W = c.width, H = c.height, T = Math.max(1, end - S.startAt);
+    g.clearRect(0, 0, W, H); g.fillStyle = '#2a313c'; g.fillRect(0, 0, W, H);
+    S.samples.forEach((s, i) => {
+      const x0 = (s.t - S.startAt) / T * W, x1 = ((S.samples[i + 1] ? S.samples[i + 1].t : end) - S.startAt) / T * W;
+      g.fillStyle = s.s === 1 ? '#3fb950' : s.s === 0 ? '#f85149' : '#6e7681'; g.fillRect(x0, 0, Math.max(1, x1 - x0), H);
+    });
+    S.events.filter(e => e.kind === 'phoneMark').forEach(e => { g.fillStyle = '#f0883e'; g.fillRect((e.t - S.startAt) / T * W - 2, 0, 4, H); });
+  }
+  function finish() {
+    S.running = false; clearTimeout(S.timer); stopCamera();
+    try { if (S.wl) S.wl.release(); } catch (e) {}
+    document.body.classList.remove('flash');
+    const end = Date.now(), r = summarize(end);
+    $('rRate').textContent = Math.round(r.rate * 100) + '%';
+    $('rTotal').textContent = dur(r.total); $('rSeated').textContent = dur(r.seated);
+    $('rLong').textContent = dur(r.longest); $('rEp').textContent = r.ep + '回'; $('rPh').textContent = r.phone + '回';
+    drawTimeline(end);
+    $('run').classList.add('hide'); $('result').classList.remove('hide');
+    try {
+      const h = JSON.parse(localStorage.getItem('studywatch.history') || '[]');
+      h.unshift({ at: new Date(S.startAt).toISOString(), total: r.total, seated: r.seated, rate: r.rate, ep: r.ep, longest: r.longest, phone: r.phone });
+      localStorage.setItem('studywatch.history', JSON.stringify(h.slice(0, 30)));
+    } catch (e) {}
+  }
+  $('btnAgain').onclick = () => {
+    $('stage').parentNode.id === 'stage2' && document.querySelector('#setup .card').insertBefore($('stage'), document.querySelector('#setup #msg'));
+    $('result').classList.add('hide'); $('setup').classList.remove('hide');
+    $('stage2').classList.add('hide'); $('btnPrev').textContent = '映像を表示する';
+    $('btnStop').textContent = '終了する'; $('btnCam').textContent = 'カメラを確認する'; setMsg('カメラの映りを確認してから開始してください。');
+    renderHistory();
+  };
+  function renderHistory() {
+    let h = []; try { h = JSON.parse(localStorage.getItem('studywatch.history') || '[]'); } catch (e) {}
+    $('histCard').classList.toggle('hide', !h.length);
+    $('hist').innerHTML = h.slice(0, 7).map(x => {
+      const d = new Date(x.at);
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' — ' + dur(x.total) + '、着席率 ' + Math.round(x.rate * 100) + '%、離席 ' + x.ep + '回';
+    }).join('<br>');
+  }
+  renderHistory();
+})();
+</script>
+</body>
+</html>

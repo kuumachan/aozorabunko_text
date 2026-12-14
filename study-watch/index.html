@@ -60,6 +60,7 @@
   </div>
 
   <div class="card">
+    <label><span>音の出し方<small>自習室では「無音」。警告は画面とSlackに出ます</small></span><select id="soundMode"><option value="all">音と声</option><option value="beep">音だけ</option><option value="silent">無音</option></select></label>
     <label>カメラ<select id="facing"><option value="user">前面</option><option value="environment">背面</option></select></label>
     <label><span>判定の間隔(秒)<small>短いほど反応が早く、電池を使います</small></span><input id="iv" type="number" value="10" min="3" step="1" inputmode="decimal"></label>
     <label><span>離席の警告(分)<small>席を外してから警告までの時間</small></span><input id="awayMin" type="number" value="10" min="0.2" step="any" inputmode="decimal"></label>
@@ -199,9 +200,14 @@
     g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
     o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + len + 0.02);
   }
-  function alarm() { if (!ac) return; ac.resume(); for (let i = 0; i < 6; i++) tone(i % 2 ? 660 : 988, i * 0.35, 0.3, 0.7); }
-  function chime() { if (!ac) return; ac.resume(); tone(660, 0, 0.5, 0.3, 'sine'); tone(880, 0.5, 0.8, 0.3, 'sine'); }
+  // 音の出し方: all=音と声 / beep=音だけ / silent=無音(画面表示とSlackのみ)
+  const soundMode = () => $('soundMode').value;
+  try { $('soundMode').value = localStorage.getItem('studywatch.sound') || 'all'; } catch (e) {}
+  $('soundMode').onchange = () => { try { localStorage.setItem('studywatch.sound', soundMode()); } catch (e) {} };
+  function alarm() { if (!ac || soundMode() === 'silent') return; ac.resume(); for (let i = 0; i < 6; i++) tone(i % 2 ? 660 : 988, i * 0.35, 0.3, 0.7); }
+  function chime() { if (!ac || soundMode() === 'silent') return; ac.resume(); tone(660, 0, 0.5, 0.3, 'sine'); tone(880, 0.5, 0.8, 0.3, 'sine'); }
   function say(t) {
+    if (soundMode() !== 'all') return;
     try { const u = new SpeechSynthesisUtterance(t); u.lang = 'ja-JP'; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
   }
 

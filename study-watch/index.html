@@ -140,6 +140,7 @@
     <div class="note" style="margin-bottom:6px">タイムライン(緑=着席 / 赤=離席 / 灰=監視が途切れた区間 / 橙=スマホ)</div>
     <canvas id="tl" width="600" height="44"></canvas>
   </div>
+  <div class="card"><div class="note" id="rSlack">-</div><button class="sec" id="btnResend">Slackに再送する</button></div>
   <button id="btnAgain">もう一度設定へ</button>
 </div>
 
@@ -336,7 +337,9 @@
   function sendSlack(text) {
     const u = slackUrl(); if (!u) return Promise.resolve(false);
     const body = new URLSearchParams({ payload: JSON.stringify({ text: '[Study Watch] ' + text }) });
-    return fetch(u, { method: 'POST', mode: 'no-cors', body }).then(() => true).catch(() => false);
+    // sendBeaconは、画面を閉じたりロックしたりしても送信が続く。使えなければfetch。
+    try { if (navigator.sendBeacon && navigator.sendBeacon(u, body)) return Promise.resolve(true); } catch (e) {}
+    return fetch(u, { method: 'POST', mode: 'no-cors', body, keepalive: true }).then(() => true).catch(() => false);
   }
   $('btnSlack').onclick = async () => {
     if (!slackUrl()) { setMsg('Webhook URLは https://hooks.slack.com/ で始まる形で入力してください。'); return; }
@@ -562,16 +565,29 @@
     const f = Object.assign({}, r, { total: dur(r.total), seated: dur(r.seated), longest: dur(r.longest) });
     const base = STATIC.summary(r);
     $('rComment').textContent = base;
+    // 数字の集計は、講評の生成を待たずに先に送る(待つ間にアプリが止まっても届くように)
+    S.summaryText = '勉強終了\n' +
+      '着席率 ' + Math.round(r.rate * 100) + '% / 記録 ' + f.total + ' / 着席 ' + f.seated + '\n' +
+      '最長の連続着席 ' + f.longest + ' / 3分以上の離席 ' + r.ep + '回 / スマホ検知 ' + r.phone + '回';
+    S.commentText = base;
+    sendSummary(false);
     (async () => {
       const line = await genLine('summary', f, base, 200);
-      $('rComment').textContent = line;
-      if (S.apiErr) $('rComment').textContent += '(文面の生成に失敗したため、定型文です: ' + S.apiErr + ')';
+      S.commentText = line;
+      $('rComment').textContent = line + (S.apiErr ? '(文面の生成に失敗したため、定型文です: ' + S.apiErr + ')' : '');
       say(line);
-      sendSlack('勉強終了\n' +
-        '着席率 ' + Math.round(r.rate * 100) + '% / 記録 ' + f.total + ' / 着席 ' + f.seated + '\n' +
-        '最長の連続着席 ' + f.longest + ' / 3分以上の離席 ' + r.ep + '回 / スマホ検知 ' + r.phone + '回\n\n' + '黒井: ' + line);
+      await sleep(1500); // Slackは連続投稿を制限するため、少し間を置く
+      sendSlack('黒井: ' + line);
     })();
   }
+  // 集計をSlackへ送り、結果画面に状態を出す。届いたかはSlack側でしか確認できない。
+  async function sendSummary(withComment) {
+    const ok = await sendSlack(S.summaryText + (withComment ? '\n\n黒井: ' + S.commentText : ''));
+    $('rSlack').textContent = ok
+      ? 'Slackへ集計を送信しました(' + new Date().toLocaleTimeString('ja-JP') + ')。届いていなければ、右の再送を押してください。'
+      : 'Slackに送れませんでした。Webhook URLが未入力か、通信できていません。';
+  }
+  $('btnResend').onclick = () => sendSummary(true);
   $('btnAgain').onclick = () => {
     $('stage').parentNode.id === 'stage2' && document.querySelector('#setup .card').insertBefore($('stage'), document.querySelector('#setup #msg'));
     $('result').classList.add('hide'); $('setup').classList.remove('hide');

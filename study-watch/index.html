@@ -269,7 +269,7 @@
   ].join('\n');
   // 出力の形式に関する固定の決まり(設定欄を書き換えても常に付く)
   const RULES = 'あなたは上の設定の黒井として、勉強中の受験生(高校三年生)に向けた短い一言を書く。' +
-    '出力は本文の一文か二文だけ。前置き、引用符、名乗り、括弧書きの動作描写は付けない(声で読み上げ、Slackにも送るため)。' +
+    '出力は本文の一文か二文だけで、警告は六十字程度、講評は百二十字程度に収める。前置き、引用符、名乗り、括弧書きの動作描写は付けない(声で読み上げ、Slackにも送るため)。' +
     '絵文字と顔文字は使わない。「早計」「合格」という語は使わない。' +
     '渡された数字や事実だけを使い、新しい数字を作らない。';
   const personaText = () => (($('persona').value || '').trim() || DEFAULT_PERSONA) + '\n\n' + RULES;
@@ -297,8 +297,15 @@
       });
       if (!res.ok) { S.apiErr = 'HTTP ' + res.status; return fallback; }
       const j = await res.json();
-      const t = ((j.content && j.content[0] && j.content[0].text) || '').trim().replace(/\s+/g, ' ');
-      if (!t || BAD.test(t) || t.length > maxChars) { S.apiErr = '生成結果が不適切でした'; return fallback; }
+      // 思考ブロックなどが先頭に来ても読めるよう、textブロックだけを集める
+      let t = (Array.isArray(j.content) ? j.content.filter(b => b && b.type === 'text').map(b => b.text).join('') : '').trim().replace(/\s+/g, ' ');
+      if (!t) { S.apiErr = '応答が空でした'; return fallback; }
+      if (BAD.test(t)) { S.apiErr = '禁止語句を含んでいました'; return fallback; }
+      if (t.length > maxChars) { // 長すぎるときは、最初の二文までに切る
+        const two = (t.match(/[^。!?]+[。!?]?/g) || []).slice(0, 2).join('').trim();
+        if (!two || two.length > maxChars) { S.apiErr = '長すぎました(' + t.length + '字)'; return fallback; }
+        t = two;
+      }
       return t;
     } catch (e) { S.apiErr = e.name === 'AbortError' ? '応答がありませんでした' : String(e.message || e); return fallback; }
     finally { clearTimeout(to); }
@@ -314,7 +321,7 @@
     if (kind === 'away' || kind === 'phone') { alarm(); if ($('flashMode').value === 'on') document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
     if (kind === 'long') chime();
     (async () => {
-      const [line] = await Promise.all([genLine(kind, f, base, 90), sleep(kind === 'long' ? 1500 : 2200)]);
+      const [line] = await Promise.all([genLine(kind, f, base, 160), sleep(kind === 'long' ? 1500 : 2200)]);
       if ($('banner').classList.contains(kind)) $('banner').textContent = line;
       logLine(line);
       if (S.apiErr) logLine('(文面の生成に失敗したため、定型文を使いました: ' + S.apiErr + ')');
@@ -351,7 +358,7 @@
     unlockAudio();
     const base = STATIC.away({ dur: '12分' });
     setMsg('黒井が文面を考えています…');
-    const line = await genLine('away', { dur: '12分' }, base, 90);
+    const line = await genLine('away', { dur: '12分' }, base, 160);
     if (!($('apiKey').value || '').trim()) setMsg('キー未入力のため定型文です: ' + line);
     else if (S.apiErr) setMsg('生成に失敗したため定型文です(' + S.apiErr + '): ' + line);
     else setMsg('生成できました: ' + line);
@@ -572,7 +579,7 @@
     S.commentText = base;
     sendSummary(false);
     (async () => {
-      const line = await genLine('summary', f, base, 200);
+      const line = await genLine('summary', f, base, 300);
       S.commentText = line;
       $('rComment').textContent = line + (S.apiErr ? '(文面の生成に失敗したため、定型文です: ' + S.apiErr + ')' : '');
       say(line);

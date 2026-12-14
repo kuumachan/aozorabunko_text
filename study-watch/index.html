@@ -67,6 +67,11 @@
     <label><span>離席とみなすまでの猶予(秒)<small>一瞬の見失いを無視します</small></span><input id="grace" type="number" value="90" min="10" step="1" inputmode="decimal"></label>
   </div>
 
+  <div class="card">
+    <label><span>Slack Webhook URL<small>任意。この端末の中にだけ保存します</small></span><input id="slackUrl" type="url" placeholder="https://hooks.slack.com/..." style="width:170px" autocomplete="off"></label>
+    <button class="sec" id="btnSlack">Slackにテスト送信</button>
+  </div>
+
   <button id="btnStart">勉強開始</button>
 
   <div class="card" style="margin-top:14px">
@@ -207,7 +212,29 @@
     if (kind === 'long') chime();
     if (voice) setTimeout(() => say(voice), kind === 'long' ? 1500 : 2200);
     if (typeof window.StudyWatchHook === 'function') { try { window.StudyWatchHook(kind, text); } catch (e) {} }
+    if (kind !== 'sys') sendSlack(text);
   }
+
+  // ---------- Slack(任意) ----------
+  // Webhook URLはこの端末のlocalStorageにだけ保存し、ファイルには書かない。
+  // ブラウザからは応答を読めない送信(no-cors)なので、届いたかはSlack側で確認する。
+  const SLACK_KEY = 'studywatch.slack';
+  try { $('slackUrl').value = localStorage.getItem(SLACK_KEY) || ''; } catch (e) {}
+  function slackUrl() {
+    const u = ($('slackUrl').value || '').trim();
+    try { localStorage.setItem(SLACK_KEY, u); } catch (e) {}
+    return /^https:\/\/hooks\.slack\.com\//.test(u) ? u : '';
+  }
+  function sendSlack(text) {
+    const u = slackUrl(); if (!u) return Promise.resolve(false);
+    const body = new URLSearchParams({ payload: JSON.stringify({ text: '[Study Watch] ' + text }) });
+    return fetch(u, { method: 'POST', mode: 'no-cors', body }).then(() => true).catch(() => false);
+  }
+  $('btnSlack').onclick = async () => {
+    if (!slackUrl()) { setMsg('Webhook URLは https://hooks.slack.com/ で始まる形で入力してください。'); return; }
+    await sendSlack('テスト送信です。このメッセージがSlackに届けば設定は成功です。');
+    setMsg('送信しました。Slackに届いたか確認してください(届かなければURLを見直してください)。');
+  };
 
   // ---------- カメラとモデル ----------
   async function startCamera(facing) {

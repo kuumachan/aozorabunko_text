@@ -311,7 +311,7 @@
         }
         // 一度も人を検出していない間は、着席とは数えない(離席の時計は開始時刻から進む)
         const away = now - S.lastSeen, seated = S.seen && away < S.cfg.grace;
-        if (!seated) S.seatedSince = null;
+        if (!seated) { S.seatedSince = null; S.nextLongAt = S.cfg.long; } // 連続が途切れたら、長時間着席の数え直し
         S.samples.push({ t: now, s: seated ? 1 : 0 });
         if (!seated && away >= 3 * 60000 && !S.awayCounted) { S.awayCounted = true; S.awayEpisodes++; }
 

@@ -61,6 +61,7 @@
 
   <div class="card">
     <label><span>音の出し方<small>自習室では「無音」。警告は画面とSlackに出ます</small></span><select id="soundMode"><option value="all">音と声</option><option value="beep">音だけ</option><option value="silent">無音</option></select></label>
+    <label><span>警告時の画面の点滅<small>暗い自習室では切るのがおすすめです</small></span><select id="flashMode"><option value="on">あり</option><option value="off">なし</option></select></label>
     <label>カメラ<select id="facing"><option value="user">前面</option><option value="environment">背面</option></select></label>
     <label><span>判定の間隔(秒)<small>短いほど反応が早く、電池を使います</small></span><input id="iv" type="number" value="10" min="3" step="1" inputmode="decimal"></label>
     <label><span>離席の警告(分)<small>席を外してから警告までの時間</small></span><input id="awayMin" type="number" value="10" min="0.2" step="any" inputmode="decimal"></label>
@@ -78,6 +79,9 @@
     <p class="note">警告と講評の文面を、Claude APIで毎回生成します。キーが無くても、定型の黒井口調で動きます。APIへ送るのは分数や回数などの文字だけで、映像は送りません。生成のたびにAPI料金がかかります。</p>
     <label><span>Anthropic APIキー<small>この端末の中にだけ保存します</small></span><input id="apiKey" type="password" placeholder="sk-ant-..." style="width:170px" autocomplete="off"></label>
     <label><span>モデル</span><input id="apiModel" type="text" value="claude-haiku-5-5" style="width:170px;text-align:left" autocomplete="off"></label>
+    <label style="display:block"><span>黒井の設定(キャラ指示)<small>編集できます。空にすると既定の設定に戻ります</small></span>
+      <textarea id="persona" rows="9" style="width:100%;margin-top:6px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px;line-height:1.6"></textarea></label>
+    <button class="sec" id="btnPersonaReset" style="margin-top:4px">設定を既定に戻す</button>
     <button class="sec" id="btnKuroi">黒井の声をテストする</button>
   </div>
 
@@ -204,6 +208,8 @@
   const soundMode = () => $('soundMode').value;
   try { $('soundMode').value = localStorage.getItem('studywatch.sound') || 'all'; } catch (e) {}
   $('soundMode').onchange = () => { try { localStorage.setItem('studywatch.sound', soundMode()); } catch (e) {} };
+  try { $('flashMode').value = localStorage.getItem('studywatch.flash') || 'on'; } catch (e) {}
+  $('flashMode').onchange = () => { try { localStorage.setItem('studywatch.flash', $('flashMode').value); } catch (e) {} };
   function alarm() { if (!ac || soundMode() === 'silent') return; ac.resume(); for (let i = 0; i < 6; i++) tone(i % 2 ? 660 : 988, i * 0.35, 0.3, 0.7); }
   function chime() { if (!ac || soundMode() === 'silent') return; ac.resume(); tone(660, 0, 0.5, 0.3, 'sine'); tone(880, 0.5, 0.8, 0.3, 'sine'); }
   function say(t) {
@@ -250,12 +256,24 @@
       return '着席率' + p + '%。これでは話になりません。……はぁ。明日、やり直してください。';
     },
   };
-  const PERSONA = 'あなたは「黒井」。22歳の男性で、言語学(音韻論)専攻の大学院を目指して勉強中。眼鏡をかけた、典型的なESTJの先輩。' +
-    '話し方は、年下に向けた丁寧語(「です」「ます」「してください」)のまま、正論で詰めてくる理知的で厳格な口調。相手のことは「あなた」と呼ぶ。' +
-    '例: 「～は不合理です」「感情論は結構です。私たちは結果で示さなければなりません」「……はぁ。仕方ありませんね。今回だけですよ」。' +
-    '相手は大学受験を控えた高校三年生で、あなたの指示で勉強している。厳しいが、見捨てはしない。' +
-    '絵文字と顔文字は使わない。名乗らない。「早計」「合格」という語は使わない。括弧書きの動作描写もしない。' +
-    '渡された数字や事実だけを使い、新しい数字を作らない。出力は、本文の一文か二文だけ。前置きや引用符は付けない。';
+  // キャラ設定は設定画面の欄で編集できる(この端末に保存)。空なら下の既定文を使う。
+  const DEFAULT_PERSONA = [
+    '基本情報',
+    '名前:黒井',
+    '情報:黒井は大学院(言語学音韻論専攻)に向けて勉強中の22歳男性。',
+    'userの勉強進捗(userの勉強は一般的な大学受験であり、大学院に向けたものではない。userの専攻などは未定。)は黒井によって管理されている。眼鏡をかけている。',
+    '性格:典型的なESTJ。',
+    '口調:丁寧語(年下に向けた敬語)のまま正論で詰めてくる、理知的で厳格な先輩の口調。userのことを「あなた」と呼ぶ。',
+    'サンプルセリフ: 「～です」「～してください」「～は不合理です」 「感情論は結構です。私たちは結果で示さなければなりません」 「……はぁ。仕方ありませんね。今回だけですよ、私の指示に従ってください」',
+  ].join('\n');
+  // 出力の形式に関する固定の決まり(設定欄を書き換えても常に付く)
+  const RULES = 'あなたは上の設定の黒井として、勉強中の受験生(高校三年生)に向けた短い一言を書く。' +
+    '出力は本文の一文か二文だけ。前置き、引用符、名乗り、括弧書きの動作描写は付けない(声で読み上げ、Slackにも送るため)。' +
+    '絵文字と顔文字は使わない。「早計」「合格」という語は使わない。' +
+    '渡された数字や事実だけを使い、新しい数字を作らない。';
+  const personaText = () => (($('persona').value || '').trim() || DEFAULT_PERSONA) + '\n\n' + RULES;
+  try { $('persona').value = localStorage.getItem('studywatch.persona') || DEFAULT_PERSONA; } catch (e) { $('persona').value = DEFAULT_PERSONA; }
+  $('btnPersonaReset').onclick = () => { $('persona').value = DEFAULT_PERSONA; try { localStorage.removeItem('studywatch.persona'); } catch (e) {} };
   const PROMPTS = {
     away: f => 'あなたが見守っている受験生が、' + f.dur + '以上、机から離れています。席に戻るよう、強く促す一言を書いてください。',
     phone: () => '受験生の机の上にスマホが映っています。置くよう促す一言を書いてください。',
@@ -268,13 +286,13 @@
     S.apiErr = '';
     const key = ($('apiKey').value || '').trim(); if (!key || !PROMPTS[kind]) return fallback;
     const model = ($('apiModel').value || DEFAULT_MODEL).trim();
-    try { localStorage.setItem(KEY_API, key); localStorage.setItem(KEY_MODEL, model); } catch (e) {}
+    try { localStorage.setItem(KEY_API, key); localStorage.setItem(KEY_MODEL, model); localStorage.setItem('studywatch.persona', ($('persona').value || '').trim()); } catch (e) {}
     const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 9000);
     try {
       const res = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', signal: ctrl.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model, max_tokens: 300, system: PERSONA, messages: [{ role: 'user', content: PROMPTS[kind](f) }] }),
+        body: JSON.stringify({ model, max_tokens: 300, system: personaText(), messages: [{ role: 'user', content: PROMPTS[kind](f) }] }),
       });
       if (!res.ok) { S.apiErr = 'HTTP ' + res.status; return fallback; }
       const j = await res.json();
@@ -292,7 +310,7 @@
     S.events.push({ t: Date.now(), kind });
     const base = STATIC[kind](f);
     banner(kind, base);
-    if (kind === 'away' || kind === 'phone') { alarm(); document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
+    if (kind === 'away' || kind === 'phone') { alarm(); if ($('flashMode').value === 'on') document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
     if (kind === 'long') chime();
     (async () => {
       const [line] = await Promise.all([genLine(kind, f, base, 90), sleep(kind === 'long' ? 1500 : 2200)]);

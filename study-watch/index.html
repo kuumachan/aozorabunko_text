@@ -269,9 +269,11 @@
   }
   async function detect() {
     const preds = await S.model.detect(vid, 20, 0.35);
+    const frame = (vid.videoWidth || 640) * (vid.videoHeight || 480);
     return {
       preds,
-      person: preds.some(p => p.class === 'person' && p.score >= 0.5),
+      // 小さすぎる検出(壁のしみ、ポスターの端など)は人とみなさない
+      person: preds.some(p => p.class === 'person' && p.score >= 0.5 && (p.bbox[2] * p.bbox[3]) / frame >= 0.03),
       phone: preds.some(p => p.class === 'cell phone' && p.score >= 0.4),
     };
   }
@@ -301,12 +303,14 @@
       S.busy = true;
       try {
         const now = Date.now(), r = await detect();
+        S.nowPerson = r.person;
         if (r.person) {
-          S.lastSeen = now; if (!S.seatedSince) S.seatedSince = now;
+          S.seen = true; S.lastSeen = now; if (!S.seatedSince) S.seatedSince = now;
           if (S.awayCounted) { S.awayCounted = false; }
           if ($('banner').classList.contains('away')) { clearBanner('away'); document.body.classList.remove('flash'); logLine('着席を確認しました。'); }
         }
-        const away = now - S.lastSeen, seated = away < S.cfg.grace;
+        // 一度も人を検出していない間は、着席とは数えない(離席の時計は開始時刻から進む)
+        const away = now - S.lastSeen, seated = S.seen && away < S.cfg.grace;
         if (!seated) S.seatedSince = null;
         S.samples.push({ t: now, s: seated ? 1 : 0 });
         if (!seated && away >= 3 * 60000 && !S.awayCounted) { S.awayCounted = true; S.awayEpisodes++; }
@@ -340,7 +344,9 @@
     const now = Date.now(); $('clock').textContent = clock(now - S.startAt);
     const away = now - S.lastSeen, st = $('status');
     if (document.visibilityState !== 'visible') { st.className = 'warn'; st.textContent = '監視が止まっています'; }
-    else if (away < S.cfg.grace) { st.className = 'ok'; st.textContent = '着席中'; }
+    else if (S.nowPerson) { st.className = 'ok'; st.textContent = '着席中'; }
+    else if (!S.seen && away < S.cfg.grace) { st.className = 'warn'; st.textContent = '人を探しています'; }
+    else if (S.seen && away < S.cfg.grace) { st.className = 'warn'; st.textContent = '人を見失っています ' + dur(away); }
     else { st.className = away >= S.cfg.away ? 'bad' : 'warn'; st.textContent = '離席中 ' + dur(away); }
     $('stSeat').textContent = S.seatedSince ? dur(now - S.seatedSince) : '0分';
     $('stAway').textContent = S.awayEpisodes + '回';
@@ -375,7 +381,7 @@
     } catch (e) { setMsg('開始できません: ' + (e.message || e)); $('btnStart').disabled = false; return; }
     $('btnStart').disabled = false;
     const now = Date.now();
-    Object.assign(S, { running: true, startAt: now, lastSeen: now, seatedSince: null, samples: [], events: [], phoneStreak: 0,
+    Object.assign(S, { running: true, seen: false, nowPerson: false, startAt: now, lastSeen: now, seatedSince: null, samples: [], events: [], phoneStreak: 0,
       lastAwayAlert: 0, lastPhoneAlert: 0, nextLongAt: S.cfg.long, awayCounted: false, awayEpisodes: 0, phoneCount: 0 });
     $('setup').classList.add('hide'); $('run').classList.remove('hide');
     $('log').textContent = ''; logLine('記録を開始しました。'); clearBanner();

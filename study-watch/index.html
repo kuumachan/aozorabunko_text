@@ -290,16 +290,25 @@
     try { localStorage.setItem(KEY_API, key); localStorage.setItem(KEY_MODEL, model); localStorage.setItem('studywatch.persona', ($('persona').value || '').trim()); } catch (e) {}
     const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 9000);
     try {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
+      const post = extra => fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', signal: ctrl.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model, max_tokens: 300, system: personaText(), messages: [{ role: 'user', content: PROMPTS[kind](f) }] }),
+        body: JSON.stringify(Object.assign({ model, system: personaText(), messages: [{ role: 'user', content: PROMPTS[kind](f) }] }, extra)),
       });
+      // 短い一言だけが欲しいので、考える処理(thinking)を切り、推論の深さも最小にする。
+      // モデルがこの指定を受け付けない(400)ときは、出力枠を広げた通常設定でやり直す。
+      let res = await post({ max_tokens: 1000, thinking: { type: 'disabled' }, output_config: { effort: 'low' } });
+      if (res.status === 400) res = await post({ max_tokens: 3000, output_config: { effort: 'low' } });
+      if (res.status === 400) res = await post({ max_tokens: 3000 });
       if (!res.ok) { S.apiErr = 'HTTP ' + res.status; return fallback; }
       const j = await res.json();
       // 思考ブロックなどが先頭に来ても読めるよう、textブロックだけを集める
-      let t = (Array.isArray(j.content) ? j.content.filter(b => b && b.type === 'text').map(b => b.text).join('') : '').trim().replace(/\s+/g, ' ');
-      if (!t) { S.apiErr = '応答が空でした'; return fallback; }
+      let t = (Array.isArray(j.content) ? j.content.filter(b => b && b.type === 'text').map(b => b.text).join('') : '')
+        .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '').replace(/<\/?thinking>/gi, '').trim().replace(/\s+/g, ' ');
+      if (!t) {
+        const kinds = Array.isArray(j.content) ? j.content.map(b => b && b.type).join(',') : '?';
+        S.apiErr = '応答が空でした(stop_reason=' + j.stop_reason + ', blocks=' + (kinds || 'なし') + ')'; return fallback;
+      }
       if (BAD.test(t)) { S.apiErr = '禁止語句を含んでいました'; return fallback; }
       if (t.length > maxChars) { // 長すぎるときは、最初の二文までに切る
         const two = (t.match(/[^。!?]+[。!?]?/g) || []).slice(0, 2).join('').trim();

@@ -60,6 +60,7 @@
   </div>
 
   <div class="card">
+    <label><span>文面のスタイル<small>標準は中立的な定型文で、APIを使いません</small></span><select id="styleMode"><option value="kuroi">黒井</option><option value="std">標準</option></select></label>
     <label><span>音の出し方<small>自習室では「無音」。警告は画面とSlackに出ます</small></span><select id="soundMode"><option value="all">音と声</option><option value="beep">音だけ</option><option value="silent">無音</option></select></label>
     <label><span>警告時の画面の点滅<small>暗い自習室では切るのがおすすめです</small></span><select id="flashMode"><option value="on">あり</option><option value="off">なし</option></select></label>
     <label>カメラ<select id="facing"><option value="user">前面</option><option value="environment">背面</option></select></label>
@@ -74,7 +75,7 @@
     <button class="sec" id="btnSlack">Slackにテスト送信</button>
   </div>
 
-  <div class="card">
+  <div class="card" id="kuroiCard">
     <b style="font-size:14px">黒井モード(任意)</b>
     <p class="note">警告と講評の文面を、Claude APIで毎回生成します。キーが無くても、定型の黒井口調で動きます。APIへ送るのは分数や回数などの文字だけで、映像は送りません。生成のたびにAPI料金がかかります。</p>
     <label><span>Anthropic APIキー<small>この端末の中にだけ保存します</small></span><input id="apiKey" type="password" placeholder="sk-ant-..." style="width:170px" autocomplete="off"></label>
@@ -230,10 +231,17 @@
   // 定型文は常に黒井口調。APIキーがあれば、毎回Claudeが文面を生成する(失敗したら定型文)。
   // APIへ送るのは「分数や回数」などの文字情報だけで、映像は送らない。
   const KEY_API = 'studywatch.apikey', KEY_MODEL = 'studywatch.model', DEFAULT_MODEL = 'claude-haiku-5-5';
-  try {
-    $('apiKey').value = localStorage.getItem(KEY_API) || '';
-    $('apiModel').value = localStorage.getItem(KEY_MODEL) || DEFAULT_MODEL;
-  } catch (e) {}
+  // 文面のスタイル: kuroi=黒井(既定) / std=標準。標準ではAPIを呼ばず、保存済みのキーなども読まない。
+  const style = () => ($('styleMode').value === 'std' ? 'std' : 'kuroi');
+  let kuroiLoaded = false;
+  function loadKuroiFields() { // 黒井のときだけ、保存済みの値を欄に読み込む
+    if (kuroiLoaded) return; kuroiLoaded = true;
+    try {
+      $('apiKey').value = localStorage.getItem(KEY_API) || '';
+      $('apiModel').value = localStorage.getItem(KEY_MODEL) || DEFAULT_MODEL;
+      $('persona').value = localStorage.getItem('studywatch.persona') || DEFAULT_PERSONA;
+    } catch (e) { $('persona').value = DEFAULT_PERSONA; }
+  }
   const BAD = new RegExp('早計|合格'); // 黒井が使わない語句
   const pick = a => a[Math.floor(Math.random() * a.length)];
   const STATIC = {
@@ -257,6 +265,22 @@
       return '着席率' + p + '%。これでは話になりません。……はぁ。明日、やり直してください。';
     },
   };
+  // 標準スタイル: 感情的な表現や叱責を避け、事実と次の行動だけを伝える中立的な定型文
+  const STD = {
+    start: () => '勉強を開始します。',
+    away: f => f.dur + '以上、席を離れています。机に戻ってください。',
+    phone: () => 'スマホが映っています。机から離してください。',
+    long: f => f.dur + '、連続して着席しています。区切りのよいところで休憩してください。',
+    sys: f => f.text,
+    summary: f => {
+      const p = Math.round(f.rate * 100);
+      if (f.rate >= 0.8) return '着席率は' + p + '%でした。良好な水準です。次回も同じペースで進めてください。';
+      if (f.rate >= 0.5) return '着席率は' + p + '%でした。離席の理由を確認し、次回に生かしてください。';
+      return '着席率は' + p + '%でした。離席が多く記録されています。次回は、開始前に環境を整えてください。';
+    },
+  };
+  const TEXT = () => (style() === 'std' ? STD : STATIC);
+  const who = () => (style() === 'std' ? '講評' : '黒井'); // Slackの講評の見出し
   // キャラ設定は設定画面の欄で編集できる(この端末に保存)。空なら下の既定文を使う。
   const DEFAULT_PERSONA = [
     '基本情報',
@@ -273,8 +297,15 @@
     '絵文字と顔文字は使わない。「早計」「合格」という語は使わない。' +
     '渡された数字や事実だけを使い、新しい数字を作らない。';
   const personaText = () => (($('persona').value || '').trim() || DEFAULT_PERSONA) + '\n\n' + RULES;
-  try { $('persona').value = localStorage.getItem('studywatch.persona') || DEFAULT_PERSONA; } catch (e) { $('persona').value = DEFAULT_PERSONA; }
   $('btnPersonaReset').onclick = () => { $('persona').value = DEFAULT_PERSONA; try { localStorage.removeItem('studywatch.persona'); } catch (e) {} };
+  function applyStyle() {
+    const std = style() === 'std';
+    $('kuroiCard').classList.toggle('hide', std); // 標準では黒井モードの欄を隠す
+    if (!std) loadKuroiFields();
+  }
+  try { $('styleMode').value = localStorage.getItem('studywatch.style') === 'std' ? 'std' : 'kuroi'; } catch (e) {}
+  $('styleMode').onchange = () => { try { localStorage.setItem('studywatch.style', style()); } catch (e) {} applyStyle(); };
+  applyStyle();
   const PROMPTS = {
     away: f => 'あなたが見守っている受験生が、' + f.dur + '以上、机から離れています。席に戻るよう、強く促す一言を書いてください。',
     phone: () => '受験生の机の上にスマホが映っています。置くよう促す一言を書いてください。',
@@ -285,6 +316,7 @@
   };
   async function genLine(kind, f, fallback, maxChars) {
     S.apiErr = '';
+    if (style() === 'std') return fallback; // 標準: APIは呼ばない。キーも保存済みの値も使わない
     const key = ($('apiKey').value || '').trim(); if (!key || !PROMPTS[kind]) return fallback;
     const model = ($('apiModel').value || DEFAULT_MODEL).trim();
     try { localStorage.setItem(KEY_API, key); localStorage.setItem(KEY_MODEL, model); localStorage.setItem('studywatch.persona', ($('persona').value || '').trim()); } catch (e) {}
@@ -325,7 +357,7 @@
   function notify(kind, f) {
     f = f || {};
     S.events.push({ t: Date.now(), kind });
-    const base = STATIC[kind](f);
+    const base = TEXT()[kind](f);
     banner(kind, base);
     if (kind === 'away' || kind === 'phone') { alarm(); if ($('flashMode').value === 'on') document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
     if (kind === 'long') chime();
@@ -365,7 +397,7 @@
 
   $('btnKuroi').onclick = async () => {
     unlockAudio();
-    const base = STATIC.away({ dur: '12分' });
+    const base = TEXT().away({ dur: '12分' });
     setMsg('黒井が文面を考えています…');
     const line = await genLine('away', { dur: '12分' }, base, 160);
     if (!($('apiKey').value || '').trim()) setMsg('キー未入力のため定型文です: ' + line);
@@ -524,7 +556,7 @@
     $('setup').classList.add('hide'); $('run').classList.remove('hide');
     $('log').textContent = ''; logLine('記録を開始しました。'); clearBanner();
     $('stage2').appendChild($('stage')); S.previewing = false;
-    lockScreen(); renderClock(); say(STATIC.start());
+    lockScreen(); renderClock(); say(TEXT().start());
     S.timer = setTimeout(tick, 1500);
   };
 
@@ -579,7 +611,7 @@
 
     // 講評: 数字はこちらの集計をそのまま使い、文面だけ(あれば)Claudeに書かせる
     const f = Object.assign({}, r, { total: dur(r.total), seated: dur(r.seated), longest: dur(r.longest) });
-    const base = STATIC.summary(r);
+    const base = TEXT().summary(r);
     $('rComment').textContent = base;
     // 数字の集計は、講評の生成を待たずに先に送る(待つ間にアプリが止まっても届くように)
     S.summaryText = '勉強終了\n' +
@@ -593,12 +625,12 @@
       $('rComment').textContent = line + (S.apiErr ? '(文面の生成に失敗したため、定型文です: ' + S.apiErr + ')' : '');
       say(line);
       await sleep(1500); // Slackは連続投稿を制限するため、少し間を置く
-      sendSlack('黒井: ' + line);
+      sendSlack(who() + ': ' + line);
     })();
   }
   // 集計をSlackへ送り、結果画面に状態を出す。届いたかはSlack側でしか確認できない。
   async function sendSummary(withComment) {
-    const ok = await sendSlack(S.summaryText + (withComment ? '\n\n黒井: ' + S.commentText : ''));
+    const ok = await sendSlack(S.summaryText + (withComment ? '\n\n' + who() + ': ' + S.commentText : ''));
     $('rSlack').textContent = ok
       ? 'Slackへ集計を送信しました(' + new Date().toLocaleTimeString('ja-JP') + ')。届いていなければ、右の再送を押してください。'
       : 'Slackに送れませんでした。Webhook URLが未入力か、通信できていません。';

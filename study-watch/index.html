@@ -34,7 +34,7 @@
   .stat b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
   .stat span { color:var(--mute); font-size:12px; }
   #banner { border-radius:12px; padding:14px; font-weight:700; font-size:18px; margin:10px 0; }
-  #banner.away,#banner.phone { background:var(--bad); color:#fff; }
+  #banner.away { background:var(--bad); color:#fff; }
   #banner.long { background:var(--ok); color:#04170a; }
   #banner.sys { background:var(--warn); color:#1c1400; }
   body.flash { animation:fl .7s steps(2) infinite; }
@@ -111,7 +111,6 @@
   <div class="row">
     <div class="stat"><b id="stSeat">0分</b><span>着席の連続</span></div>
     <div class="stat"><b id="stAway">0回</b><span>離席</span></div>
-    <div class="stat"><b id="stPhone">0回</b><span>スマホ検知</span></div>
   </div>
   <div class="card"><div id="log">記録を開始しました。</div></div>
   <div id="stage2" class="hide"></div>
@@ -134,11 +133,10 @@
     <div class="row">
       <div class="stat"><b id="rLong">-</b><span>最長の連続着席</span></div>
       <div class="stat"><b id="rEp">-</b><span>3分以上の離席</span></div>
-      <div class="stat"><b id="rPh">-</b><span>スマホ検知</span></div>
     </div>
   </div>
   <div class="card">
-    <div class="note" style="margin-bottom:6px">タイムライン(緑=着席 / 赤=離席 / 灰=監視が途切れた区間 / 橙=スマホ)</div>
+    <div class="note" style="margin-bottom:6px">タイムライン(緑=着席 / 赤=離席 / 灰=監視が途切れた区間)</div>
     <canvas id="tl" width="600" height="44"></canvas>
   </div>
   <div class="card"><div class="note" id="rSlack">-</div><button class="sec" id="btnResend">Slackに再送する</button></div>
@@ -155,15 +153,15 @@
 
   // 通知を別の手段に差し替えたい場合は、ページ読み込み前に
   // window.StudyWatchHook = (kind, message) => { ... } を定義する。
-  // kind: 'away' | 'phone' | 'long' | 'sys'
+  // kind: 'away' | 'long' | 'sys'
 
   // ---------- 状態 ----------
   const S = {
     running: false, previewing: false, stream: null, model: null, busy: false, timer: null,
     cfg: null, startAt: 0, lastSeen: 0, seatedSince: null,
-    samples: [], events: [], phoneStreak: 0,
-    lastAwayAlert: 0, lastPhoneAlert: 0, nextLongAt: 0, hiddenAt: 0,
-    awayCounted: false, awayEpisodes: 0, phoneCount: 0, stopArmed: 0, wl: null,
+    samples: [], events: [],
+    lastAwayAlert: 0, nextLongAt: 0, hiddenAt: 0,
+    awayCounted: false, awayEpisodes: 0, stopArmed: 0, wl: null,
   };
 
   const readCfg = () => ({
@@ -250,10 +248,6 @@
       f.dur + '以上、席を離れていますね。休憩の許可は出していません。戻ってください。',
       '離席が' + f.dur + 'を超えました。その時間の使い方は不合理です。机に戻ってください。',
       '……はぁ。' + f.dur + 'も離れて、何をしているのですか。いますぐ戻ってください。']),
-    phone: () => pick([
-      'スマホが映っています。いまのあなたに必要ありません。置いてください。',
-      '……はぁ。またスマホですか。置いてください、いますぐに。',
-      '画面を見ている時間は、勉強の時間ではありません。置いてください。']),
     long: f => pick([
       f.dur + '、続けて座れていますね。……悪くありません。区切りのよいところで休憩してください。',
       f.dur + '連続です。集中が続いているのは評価します。ただし、休憩も計画のうちです。取ってください。']),
@@ -269,7 +263,6 @@
   const STD = {
     start: () => '勉強を開始します。',
     away: f => f.dur + '以上、席を離れています。机に戻ってください。',
-    phone: () => 'スマホが映っています。机から離してください。',
     long: f => f.dur + '、連続して着席しています。区切りのよいところで休憩してください。',
     sys: f => f.text,
     summary: f => {
@@ -308,10 +301,9 @@
   applyStyle();
   const PROMPTS = {
     away: f => 'あなたが見守っている受験生が、' + f.dur + '以上、机から離れています。席に戻るよう、強く促す一言を書いてください。',
-    phone: () => '受験生の机の上にスマホが映っています。置くよう促す一言を書いてください。',
     long: f => '受験生が' + f.dur + '連続で席に座り続けています。休憩を取るよう促しつつ、黒井らしく、少し渋々ながら認める一言を書いてください。',
     summary: f => '今日の勉強の記録です。記録した時間: ' + f.total + '、着席: ' + f.seated + '、着席率: ' + Math.round(f.rate * 100) + '%、' +
-      '最長の連続着席: ' + f.longest + '、3分以上の離席: ' + f.ep + '回、スマホの検知: ' + f.phone + '回。' +
+      '最長の連続着席: ' + f.longest + '、3分以上の離席: ' + f.ep + '回。' +
       '数字の羅列は避け、全体の評価と、明日に向けてやるべきことを一つ述べる講評を書いてください。',
   };
   async function genLine(kind, f, fallback, maxChars) {
@@ -359,7 +351,7 @@
     S.events.push({ t: Date.now(), kind });
     const base = TEXT()[kind](f);
     banner(kind, base);
-    if (kind === 'away' || kind === 'phone') { alarm(); if ($('flashMode').value === 'on') document.body.classList.add('flash'); setTimeout(() => { if (kind !== 'away') document.body.classList.remove('flash'); }, 4000); }
+    if (kind === 'away') { alarm(); if ($('flashMode').value === 'on') document.body.classList.add('flash'); }
     if (kind === 'long') chime();
     (async () => {
       const [line] = await Promise.all([genLine(kind, f, base, 160), sleep(kind === 'long' ? 1500 : 2200)]);
@@ -431,8 +423,7 @@
     const c = ov.getContext('2d'); ov.width = vid.videoWidth || 640; ov.height = vid.videoHeight || 480;
     c.clearRect(0, 0, ov.width, ov.height); c.lineWidth = 3; c.font = '16px sans-serif';
     preds.forEach(p => {
-      const hot = p.class === 'person' || p.class === 'cell phone';
-      c.strokeStyle = p.class === 'cell phone' ? '#f0883e' : hot ? '#3fb950' : '#58a6ff';
+      c.strokeStyle = p.class === 'person' ? '#3fb950' : '#58a6ff';
       c.strokeRect(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
       c.fillStyle = c.strokeStyle; c.fillText(p.class + ' ' + Math.round(p.score * 100), p.bbox[0] + 4, p.bbox[1] + 18);
     });
@@ -444,7 +435,6 @@
       preds,
       // 小さすぎる検出(壁のしみ、ポスターの端など)は人とみなさない
       person: preds.some(p => p.class === 'person' && p.score >= 0.5 && (p.bbox[2] * p.bbox[3]) / frame >= 0.03),
-      phone: preds.some(p => p.class === 'cell phone' && p.score >= 0.4),
     };
   }
 
@@ -453,7 +443,7 @@
     if (!S.previewing || S.running) return;
     try {
       const r = await detect(); drawBoxes(r.preds);
-      setMsg((r.person ? '人を検出しています' : '人が見つかりません') + (r.phone ? ' / スマホも映っています' : ''));
+      setMsg((r.person ? '人を検出しています' : '人が見つかりません'));
     } catch (e) {}
     S.timer = setTimeout(previewLoop, 1200);
   }
@@ -490,13 +480,6 @@
           S.lastAwayAlert = now;
           notify('away', { dur: dur(away) });
         }
-        // スマホ
-        S.phoneStreak = r.phone ? S.phoneStreak + 1 : 0;
-        if (S.phoneStreak >= 2 && now - S.lastPhoneAlert >= 2 * 60000) {
-          S.lastPhoneAlert = now; S.phoneCount++;
-          S.events.push({ t: now, kind: 'phoneMark' });
-          notify('phone', {});
-        }
         // 長時間着席
         if (S.seatedSince && now - S.seatedSince >= S.nextLongAt) {
           S.nextLongAt += S.cfg.long;
@@ -520,7 +503,6 @@
     else { st.className = away >= S.cfg.away ? 'bad' : 'warn'; st.textContent = '離席中 ' + dur(away); }
     $('stSeat').textContent = S.seatedSince ? dur(now - S.seatedSince) : '0分';
     $('stAway').textContent = S.awayEpisodes + '回';
-    $('stPhone').textContent = S.phoneCount + '回';
     setTimeout(renderClock, 1000);
   }
 
@@ -551,8 +533,8 @@
     } catch (e) { setMsg('開始できません: ' + (e.message || e)); $('btnStart').disabled = false; return; }
     $('btnStart').disabled = false;
     const now = Date.now();
-    Object.assign(S, { running: true, seen: false, nowPerson: false, startAt: now, lastSeen: now, seatedSince: null, samples: [], events: [], phoneStreak: 0,
-      lastAwayAlert: 0, lastPhoneAlert: 0, nextLongAt: S.cfg.long, awayCounted: false, awayEpisodes: 0, phoneCount: 0 });
+    Object.assign(S, { running: true, seen: false, nowPerson: false, startAt: now, lastSeen: now, seatedSince: null, samples: [], events: [],
+      lastAwayAlert: 0, nextLongAt: S.cfg.long, awayCounted: false, awayEpisodes: 0 });
     $('setup').classList.add('hide'); $('run').classList.remove('hide');
     $('log').textContent = ''; logLine('記録を開始しました。'); clearBanner();
     $('stage2').appendChild($('stage')); S.previewing = false;
@@ -582,7 +564,7 @@
       else unk += d;
     }
     const known = seated + away;
-    return { total: end - S.startAt, seated, away, unk, longest, ep, phone: S.phoneCount, rate: known ? seated / known : 0 };
+    return { total: end - S.startAt, seated, away, unk, longest, ep, rate: known ? seated / known : 0 };
   }
   function drawTimeline(end) {
     const c = $('tl'), g = c.getContext('2d'), W = c.width, H = c.height, T = Math.max(1, end - S.startAt);
@@ -591,7 +573,6 @@
       const x0 = (s.t - S.startAt) / T * W, x1 = ((S.samples[i + 1] ? S.samples[i + 1].t : end) - S.startAt) / T * W;
       g.fillStyle = s.s === 1 ? '#3fb950' : s.s === 0 ? '#f85149' : '#6e7681'; g.fillRect(x0, 0, Math.max(1, x1 - x0), H);
     });
-    S.events.filter(e => e.kind === 'phoneMark').forEach(e => { g.fillStyle = '#f0883e'; g.fillRect((e.t - S.startAt) / T * W - 2, 0, 4, H); });
   }
   function finish() {
     S.running = false; clearTimeout(S.timer); stopCamera();
@@ -600,12 +581,12 @@
     const end = Date.now(), r = summarize(end);
     $('rRate').textContent = Math.round(r.rate * 100) + '%';
     $('rTotal').textContent = dur(r.total); $('rSeated').textContent = dur(r.seated);
-    $('rLong').textContent = dur(r.longest); $('rEp').textContent = r.ep + '回'; $('rPh').textContent = r.phone + '回';
+    $('rLong').textContent = dur(r.longest); $('rEp').textContent = r.ep + '回';
     drawTimeline(end);
     $('run').classList.add('hide'); $('result').classList.remove('hide');
     try {
       const h = JSON.parse(localStorage.getItem('studywatch.history') || '[]');
-      h.unshift({ at: new Date(S.startAt).toISOString(), total: r.total, seated: r.seated, rate: r.rate, ep: r.ep, longest: r.longest, phone: r.phone });
+      h.unshift({ at: new Date(S.startAt).toISOString(), total: r.total, seated: r.seated, rate: r.rate, ep: r.ep, longest: r.longest });
       localStorage.setItem('studywatch.history', JSON.stringify(h.slice(0, 30)));
     } catch (e) {}
 
@@ -616,7 +597,7 @@
     // 数字の集計は、講評の生成を待たずに先に送る(待つ間にアプリが止まっても届くように)
     S.summaryText = '勉強終了\n' +
       '着席率 ' + Math.round(r.rate * 100) + '% / 記録 ' + f.total + ' / 着席 ' + f.seated + '\n' +
-      '最長の連続着席 ' + f.longest + ' / 3分以上の離席 ' + r.ep + '回 / スマホ検知 ' + r.phone + '回';
+      '最長の連続着席 ' + f.longest + ' / 3分以上の離席 ' + r.ep + '回';
     S.commentText = base;
     sendSummary(false);
     (async () => {
